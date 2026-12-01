@@ -8,16 +8,20 @@
 
 ;;; Commentary:
 
-;; Window-local toggles between two buffers.  Unlike global buffer toggle
-;; commands, all state lives in window parameters (`btw-sticky-buffer-wp',
-;; `btw-toggled-buffer-wp', `btw-last-buffer-wp', `btw-pdf-buffer-wp'), so
-;; each window keeps its own pair and Emacs discards the state automatically
-;; when a window is deleted.
+;; Window-local toggles between two buffers.  Each window remembers a single
+;; pair -- the buffer it was on and the buffer it toggled to -- in the window
+;; parameters `btw-toggled-buffer-wp' and `btw-last-buffer-wp', so Emacs
+;; discards the state automatically when a window is deleted.  The partner may
+;; be an ordinary buffer or a PDF; `btw-last-buffer' toggles either the same
+;; way.
 ;;
-;;   C-x M-w d   toggle between this window's sticky buffer and its PDF document
-;;               (prefix arg re-pins the sticky buffer)
-;;   C-x M-w o   toggle between this window's buffer and its `other-buffer'
-;;               (prefix arg re-seeds the toggle pair)
+;;   C-x M-w l   toggle between this window's buffer and its partner
+;;   C-x M-w p   pair with the most recent PDF buffer, then switch
+;;   C-x M-w b   pair with a buffer you choose, then switch
+;;   C-x M-w c   clear this window's toggle state (prefix: all windows)
+;;
+;; The two pairing commands accept a prefix argument meaning "don't switch,
+;; just record the pair".
 
 ;;; Code:
 
@@ -29,8 +33,13 @@
   "Set window PARAM of the selected window to VALUE."
   (set-window-parameter (selected-window) param value))
 
+(defun btw--pair (buffer)
+  "Record a toggle pair of the current buffer and BUFFER for this window."
+  (btw--set 'btw-toggled-buffer-wp (current-buffer))
+  (btw--set 'btw-last-buffer-wp buffer))
+
 (defun btw--find-pdf-buffer ()
-  "Return a PDF buffer to toggle to, or nil.
+  "Return a PDF buffer to pair with, or nil.
 Prefers a PDF already visible in some window; falls back to the first
 PDF in `buffer-list'."
   (or (catch 'visible
@@ -48,45 +57,19 @@ PDF in `buffer-list'."
               (throw 'match buf)))))))
 
 (defvar btw-pdf-buffer-function #'btw--find-pdf-buffer
-  "Function returning a PDF buffer for `btw-last-pdf-buffer' to toggle to.
+  "Function returning a PDF buffer for `btw-last-pdf-buffer' to pair with.
 Called with no arguments; should return a live buffer or nil.  The
 default is the global search; tests bind this to remove that search
 from the picture.")
 
 ;;;###autoload
-(defun btw-last-pdf-buffer (&optional prefix)
-  "Toggle the selected window between its sticky buffer and its PDF.
-The window remembers which PDF it was last toggled to; with PREFIX, force
-the current buffer to become the window's new sticky buffer."
-  (interactive "P")
-  (let ((sticky (btw--get 'btw-sticky-buffer-wp))
-        (pdf    (btw--get 'btw-pdf-buffer-wp)))
-    (if (or (derived-mode-p 'pdf-view-mode)
-            (derived-mode-p 'doc-view-mode))
-        (if (buffer-live-p sticky)
-            (switch-to-buffer sticky)
-          (btw--set 'btw-sticky-buffer-wp nil)
-          (switch-to-buffer (other-buffer (current-buffer) t))
-          (message "Sticky buffer was closed. Switched to the next available buffer."))
-      (let ((target (if (and (buffer-live-p pdf)
-                             (not (eq pdf (current-buffer))))
-                        pdf
-                      (funcall btw-pdf-buffer-function))))
-        (if target
-            (progn
-              (when (or prefix
-                        (null sticky)
-                        (not (buffer-live-p sticky)))
-                (btw--set 'btw-sticky-buffer-wp (current-buffer))
-                (message "Sticky buffer set to: %s" (buffer-name)))
-              (btw--set 'btw-pdf-buffer-wp target)
-              (switch-to-buffer target))
-          (message "No PDF buffers found!"))))))
-
-;;;###autoload
 (defun btw-last-buffer (&optional prefix)
-  "Toggle the selected window between the current buffer and its `other-buffer'.
-With PREFIX, reset this window's toggle pair from the current buffer."
+  "Toggle the selected window between the current buffer and its partner.
+The partner is whatever was last recorded by `btw-last-pdf-buffer' or
+`btw-pick-buffer', or -- on first use -- this buffer's `other-buffer'.
+
+With PREFIX, re-seed the pair from the current buffer and its
+`other-buffer' instead of toggling."
   (interactive "P")
   (let ((toggled (btw--get 'btw-toggled-buffer-wp))
         (last    (btw--get 'btw-last-buffer-wp)))
@@ -97,22 +80,42 @@ With PREFIX, reset this window's toggle pair from the current buffer."
             (switch-to-buffer toggled)
           (switch-to-buffer last))
       (let ((new-last (other-buffer)))
-        (btw--set 'btw-toggled-buffer-wp (current-buffer))
-        (btw--set 'btw-last-buffer-wp new-last)
-        (message "Toggled buffer set to: %s and last buffer set to: %s"
-                 (buffer-name) (buffer-name new-last))
+        (btw--pair new-last)
+        (message "Paired %s with %s" (buffer-name) (buffer-name new-last))
         (switch-to-buffer new-last)))))
+
+;;;###autoload
+(defun btw-last-pdf-buffer (&optional stay)
+  "Pair the selected window's current buffer with the most recent PDF buffer.
+Afterwards `btw-last-buffer' toggles between the two.
+
+With prefix argument STAY, do not switch to the PDF buffer."
+  (interactive "P")
+  (let ((pdf (funcall btw-pdf-buffer-function)))
+    (cond
+     ((null pdf)
+      (user-error "No PDF buffers found"))
+     ((eq pdf (current-buffer))
+      (user-error "Already in a PDF buffer"))
+     (t
+      (let ((home (current-buffer)))
+        (btw--pair pdf)
+        (if stay
+            (message "Paired %s with %s (staying put)"
+                     (buffer-name home) (buffer-name pdf))
+          (switch-to-buffer pdf)
+          (message "Paired %s with %s"
+                   (buffer-name home) (buffer-name pdf))))))))
 
 ;;;###autoload
 (defun btw-pick-buffer (stay buffer)
   "Pair the selected window's current buffer with BUFFER.
-BUFFER is read from the minibuffer, defaulting to this window's
-remembered last buffer (or `other-buffer').  This seeds the same pair
-that `btw-last-buffer' toggles, so that command then switches between
-the two buffers.
+Afterwards `btw-last-buffer' toggles between the two.
 
-With prefix argument STAY, do not switch to BUFFER; just record the
-pair and remain in the current buffer."
+BUFFER is read from the minibuffer, defaulting to this window's
+remembered partner (or `other-buffer').  With prefix argument STAY, do
+not switch to BUFFER; just record the pair and remain in the current
+buffer."
   (interactive
    (list current-prefix-arg
          (get-buffer
@@ -131,8 +134,7 @@ pair and remain in the current buffer."
     (user-error "Cannot pair the current buffer with itself"))
    (t
     (let ((home (current-buffer)))
-      (btw--set 'btw-toggled-buffer-wp home)
-      (btw--set 'btw-last-buffer-wp buffer)
+      (btw--pair buffer)
       (if stay
           (message "Paired %s with %s (staying put)"
                    (buffer-name home) (buffer-name buffer))
@@ -142,15 +144,14 @@ pair and remain in the current buffer."
 
 (defun btw--clear-window (window)
   "Clear all `btw' toggle state from WINDOW."
-  (dolist (param '(btw-sticky-buffer-wp btw-toggled-buffer-wp
-                   btw-last-buffer-wp btw-pdf-buffer-wp))
+  (dolist (param '(btw-toggled-buffer-wp btw-last-buffer-wp))
     (set-window-parameter window param nil)))
 
 ;;;###autoload
 (defun btw-clear-toggles (&optional all)
   "Clear `btw' toggle state for the selected window.
-With prefix argument ALL (\\[universal-argument]), clear the state of
-every window in the selected frame instead."
+With prefix argument ALL, clear the state of every window in the
+selected frame instead."
   (interactive "P")
   (if all
       (progn
@@ -160,11 +161,14 @@ every window in the selected frame instead."
     (btw--clear-window (selected-window))
     (message "Cleared btw toggles for this window.")))
 
+;;;###autoload
 (define-prefix-command 'btw-command-map nil "Btw")
-(define-key btw-command-map (kbd "p") #'btw-last-pdf-buffer)
 (define-key btw-command-map (kbd "o") #'btw-last-buffer)
+(define-key btw-command-map (kbd "p") #'btw-last-pdf-buffer)
 (define-key btw-command-map (kbd "b") #'btw-pick-buffer)
 (define-key btw-command-map (kbd "c") #'btw-clear-toggles)
+
+;;;###autoload
 (define-key global-map (kbd "C-x M-w") 'btw-command-map)
 
 (provide 'btw)
