@@ -10,7 +10,7 @@
 
 ;; Window-local toggles between two buffers.  Unlike global buffer toggle
 ;; commands, all state lives in window parameters (`btw-sticky-buffer-wp',
-;; `btw-toggled-buffer-wp', `btw-other-buffer-wp', `btw-pdf-buffer-wp'), so
+;; `btw-toggled-buffer-wp', `btw-last-buffer-wp', `btw-pdf-buffer-wp'), so
 ;; each window keeps its own pair and Emacs discards the state automatically
 ;; when a window is deleted.
 ;;
@@ -48,13 +48,13 @@ PDF in `buffer-list'."
               (throw 'match buf)))))))
 
 (defvar btw-pdf-buffer-function #'btw--find-pdf-buffer
-  "Function returning a PDF buffer for `btw-most-recent-pdf' to toggle to.
+  "Function returning a PDF buffer for `btw-last-pdf-buffer' to toggle to.
 Called with no arguments; should return a live buffer or nil.  The
 default is the global search; tests bind this to remove that search
 from the picture.")
 
 ;;;###autoload
-(defun btw-most-recent-pdf (&optional prefix)
+(defun btw-last-pdf-buffer (&optional prefix)
   "Toggle the selected window between its sticky buffer and its PDF.
 The window remembers which PDF it was last toggled to; with PREFIX, force
 the current buffer to become the window's new sticky buffer."
@@ -84,30 +84,30 @@ the current buffer to become the window's new sticky buffer."
           (message "No PDF buffers found!"))))))
 
 ;;;###autoload
-(defun btw-other-buffer (&optional prefix)
+(defun btw-last-buffer (&optional prefix)
   "Toggle the selected window between the current buffer and its `other-buffer'.
 With PREFIX, reset this window's toggle pair from the current buffer."
   (interactive "P")
   (let ((toggled (btw--get 'btw-toggled-buffer-wp))
-        (other   (btw--get 'btw-other-buffer-wp)))
+        (last    (btw--get 'btw-last-buffer-wp)))
     (if (and (not prefix)
              (buffer-live-p toggled)
-             (buffer-live-p other))
-        (if (eq (current-buffer) other)
+             (buffer-live-p last))
+        (if (eq (current-buffer) last)
             (switch-to-buffer toggled)
-          (switch-to-buffer other))
-      (let ((new-other (other-buffer)))
+          (switch-to-buffer last))
+      (let ((new-last (other-buffer)))
         (btw--set 'btw-toggled-buffer-wp (current-buffer))
-        (btw--set 'btw-other-buffer-wp new-other)
-        (message "Toggled buffer set to: %s and other buffer set to: %s"
-                 (buffer-name) (buffer-name new-other))
-        (switch-to-buffer new-other)))))
+        (btw--set 'btw-last-buffer-wp new-last)
+        (message "Toggled buffer set to: %s and last buffer set to: %s"
+                 (buffer-name) (buffer-name new-last))
+        (switch-to-buffer new-last)))))
 
 ;;;###autoload
 (defvar btw-command-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "p") #'btw-most-recent-pdf)
-    (define-key map (kbd "o") #'btw-other-buffer)
+    (define-key map (kbd "p") #'btw-last-pdf-buffer)
+    (define-key map (kbd "o") #'btw-last-buffer)
     map)
   "Keymap for `btw' commands.")
 

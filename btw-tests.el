@@ -30,7 +30,7 @@ buffer, leaving a zombie that the PDF finder will happily return."
 (defun btw-test--reset-window ()
   "Clear btw window parameters on the selected window."
   (dolist (p '(btw-sticky-buffer-wp btw-toggled-buffer-wp
-               btw-other-buffer-wp btw-pdf-buffer-wp))
+               btw-last-buffer-wp btw-pdf-buffer-wp))
     (set-window-parameter (selected-window) p nil)))
 
 (defmacro btw-test-with-window (&rest body)
@@ -151,7 +151,7 @@ BUFFERS is a form evaluating to a list of buffers."
             (should-not (btw--find-pdf-buffer)))
         (kill-buffer a)))))
 
-;;; btw-most-recent-pdf (seam-bound) ------------------------------------
+;;; btw-last-pdf-buffer (seam-bound) -----------------------------------
 
 (ert-deftest btw-pdf-stores-sticky-and-switches ()
   (btw-test-with-window
@@ -161,7 +161,7 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
-            (btw-most-recent-pdf)
+            (btw-last-pdf-buffer)
             (should (eq (window-buffer win) pdf))
             (should (eq (window-parameter win 'btw-sticky-buffer-wp) home))
             (should (eq (window-parameter win 'btw-pdf-buffer-wp) pdf)))
@@ -176,11 +176,11 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
-            (btw-most-recent-pdf)
+            (btw-last-pdf-buffer)
             (should (eq (window-buffer win) pdf))
-            (btw-most-recent-pdf)
+            (btw-last-pdf-buffer)
             (should (eq (window-buffer win) home))
-            (btw-most-recent-pdf)
+            (btw-last-pdf-buffer)
             (should (eq (window-buffer win) pdf)))
         (kill-buffer home)
         (kill-buffer pdf)))))
@@ -194,11 +194,11 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder pdf
             (switch-to-buffer home1)
-            (btw-most-recent-pdf)          ; sticky := home1
+            (btw-last-pdf-buffer)          ; sticky := home1
             (switch-to-buffer home2)       ; manual detour
-            (btw-most-recent-pdf '(4))     ; prefix: sticky := home2
+            (btw-last-pdf-buffer '(4))     ; prefix: sticky := home2
             (should (eq (window-parameter win 'btw-sticky-buffer-wp) home2))
-            (btw-most-recent-pdf)          ; back from PDF
+            (btw-last-pdf-buffer)          ; back from PDF
             (should (eq (window-buffer win) home2)))
         (kill-buffer home1)
         (kill-buffer home2)
@@ -212,9 +212,9 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
-            (btw-most-recent-pdf)          ; sticky := home, now in PDF
+            (btw-last-pdf-buffer)          ; sticky := home, now in PDF
             (kill-buffer home)
-            (btw-most-recent-pdf)          ; sticky is dead
+            (btw-last-pdf-buffer)          ; sticky is dead
             (should-not (eq (window-buffer win) pdf))
             (should-not (window-parameter win 'btw-sticky-buffer-wp)))
         (kill-buffer pdf)))))
@@ -226,7 +226,7 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder nil
             (switch-to-buffer home)
-            (btw-most-recent-pdf)
+            (btw-last-pdf-buffer)
             (should (eq (window-buffer win) home))
             (should-not (window-parameter win 'btw-sticky-buffer-wp)))
         (kill-buffer home)))))
@@ -241,50 +241,50 @@ BUFFERS is a form evaluating to a list of buffers."
           (progn
             (switch-to-buffer home)
             (btw-test--with-pdf-finder mine
-              (btw-most-recent-pdf))        ; cache := mine
+              (btw-last-pdf-buffer))        ; cache := mine
             (should (eq (window-parameter win 'btw-pdf-buffer-wp) mine))
-            (btw-most-recent-pdf)           ; back to home
+            (btw-last-pdf-buffer)           ; back to home
             (should (eq (window-buffer win) home))
             ;; `other' is now the finder's answer, but the cache must win
             (btw-test--with-pdf-finder other
-              (btw-most-recent-pdf))
+              (btw-last-pdf-buffer))
             (should (eq (window-buffer win) mine)))
         (kill-buffer home)
         (kill-buffer mine)
         (kill-buffer other)))))
 
-;;; btw-other-buffer ----------------------------------------------------
+;;; btw-last-buffer -----------------------------------------------------
 
-(ert-deftest btw-other-seeds-and-switches ()
+(ert-deftest btw-last-buffer-seeds-and-switches ()
   (btw-test-with-window
     (let ((a   (btw-test-buffer "*btw-a*"))
           (win (selected-window)))
       (unwind-protect
           (progn
             (switch-to-buffer a)
-            (btw-other-buffer)
+            (btw-last-buffer)
             (let ((b (window-buffer win)))
               (should-not (eq b a))
               (should (eq (window-parameter win 'btw-toggled-buffer-wp) a))
-              (should (eq (window-parameter win 'btw-other-buffer-wp) b))
-              (btw-other-buffer)
+              (should (eq (window-parameter win 'btw-last-buffer-wp) b))
+              (btw-last-buffer)
               (should (eq (window-buffer win) a))
-              (btw-other-buffer)
+              (btw-last-buffer)
               (should (eq (window-buffer win) b))))
         (kill-buffer a)))))
 
-(ert-deftest btw-other-prefix-reseeds ()
+(ert-deftest btw-last-buffer-prefix-reseeds ()
   (btw-test-with-window
     (let ((a   (btw-test-buffer "*btw-a*"))
           (win (selected-window)))
       (unwind-protect
           (progn
             (switch-to-buffer a)
-            (btw-other-buffer)             ; seed from a
+            (btw-last-buffer)              ; seed from a
             (switch-to-buffer a)           ; manual detour back
-            (btw-other-buffer '(4))        ; prefix: re-seed from a
+            (btw-last-buffer '(4))         ; prefix: re-seed from a
             (should (eq (window-parameter win 'btw-toggled-buffer-wp) a))
-            (should (buffer-live-p (window-parameter win 'btw-other-buffer-wp))))
+            (should (buffer-live-p (window-parameter win 'btw-last-buffer-wp))))
         (kill-buffer a)))))
 
 ;;; Window-locality -----------------------------------------------------
@@ -300,18 +300,18 @@ BUFFERS is a form evaluating to a list of buffers."
           (progn
             (with-selected-window w1
               (switch-to-buffer a)
-              (btw-other-buffer))
+              (btw-last-buffer))
             (with-selected-window w2
               (switch-to-buffer b)
-              (btw-other-buffer))
+              (btw-last-buffer))
             (should (eq (window-parameter w1 'btw-toggled-buffer-wp) a))
             (should (eq (window-parameter w2 'btw-toggled-buffer-wp) b))
-            (should-not (eq (window-parameter w1 'btw-other-buffer-wp)
-                            (window-parameter w2 'btw-other-buffer-wp))))
+            (should-not (eq (window-parameter w1 'btw-last-buffer-wp)
+                            (window-parameter w2 'btw-last-buffer-wp))))
         (kill-buffer a)
         (kill-buffer b)))))
 
-(ert-deftest btw-pdf-and-other-keep-separate-state ()
+(ert-deftest btw-pdf-and-last-buffer-keep-separate-state ()
   (btw-test-with-window
     (let ((home (btw-test-buffer "*btw-home*"))
           (pdf  (btw-test-pdf-buffer))
@@ -319,15 +319,15 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
-            (btw-other-buffer)
+            (btw-last-buffer)
             (let ((toggled (window-parameter win 'btw-toggled-buffer-wp))
-                  (other   (window-parameter win 'btw-other-buffer-wp)))
+                  (last    (window-parameter win 'btw-last-buffer-wp)))
               (switch-to-buffer home)
-              (btw-most-recent-pdf)
+              (btw-last-pdf-buffer)
               (should (eq (window-parameter win 'btw-sticky-buffer-wp) home))
               (should (eq (window-parameter win 'btw-pdf-buffer-wp) pdf))
               (should (eq (window-parameter win 'btw-toggled-buffer-wp) toggled))
-              (should (eq (window-parameter win 'btw-other-buffer-wp) other))))
+              (should (eq (window-parameter win 'btw-last-buffer-wp) last))))
         (kill-buffer home)
         (kill-buffer pdf)))))
 
