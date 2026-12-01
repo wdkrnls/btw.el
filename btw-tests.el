@@ -16,7 +16,7 @@
 (require 'ert)
 (require 'btw)
 
-;;; Helpers: isolation --------------------------------------------------
+;;;; Helpers: isolation --------------------------------------------------
 
 (defun btw-test--kill-strays ()
   "Kill leftover *btw* buffers, clearing the modified flag first.
@@ -43,7 +43,7 @@ Sweeps stray buffers and clears btw window parameters first."
      (btw-test--reset-window)
      ,@body))
 
-;;; Helpers: buffers ----------------------------------------------------
+;;;; Helpers: buffers ----------------------------------------------------
 
 (defun btw-test-buffer (name)
   "Return a fresh `fundamental-mode' buffer named NAME."
@@ -79,7 +79,7 @@ FN is a form evaluating to a function called with `read-buffer' args."
             mode-name "DocView"))
     buf))
 
-;;; Helpers: mocking ----------------------------------------------------
+;;;; Helpers: mocking ----------------------------------------------------
 
 (defmacro btw-test--with-buffer-list (buffers &rest body)
   "Evaluate BODY with `buffer-list' temporarily returning BUFFERS.
@@ -98,7 +98,7 @@ BUFFERS is a form evaluating to a list of buffers."
   `(let ((btw-pdf-buffer-function (lambda () ,buffer)))
      ,@body))
 
-;;; btw--get / btw--set -------------------------------------------------
+;;;; btw--get / btw--set -------------------------------------------------
 
 (ert-deftest btw-get-set-are-window-local ()
   (save-window-excursion
@@ -111,7 +111,7 @@ BUFFERS is a form evaluating to a list of buffers."
       (should (equal (window-parameter w2 'btw-test-wp) 2))
       (with-selected-window w1 (should (equal (btw--get 'btw-test-wp) 1))))))
 
-;;; btw--find-pdf-buffer (real search) ---------------------------------
+;;;; btw--find-pdf-buffer (real search) ---------------------------------
 
 (ert-deftest btw-find-pdf-prefers-visible ()
   (save-window-excursion
@@ -160,7 +160,7 @@ BUFFERS is a form evaluating to a list of buffers."
             (should-not (btw--find-pdf-buffer)))
         (kill-buffer a)))))
 
-;;; btw-last-pdf-buffer (seam-bound) -----------------------------------
+;;;; btw-last-pdf-buffer (seam-bound) -----------------------------------
 
 (ert-deftest btw-pdf-stores-sticky-and-switches ()
   (btw-test-with-window
@@ -262,7 +262,7 @@ BUFFERS is a form evaluating to a list of buffers."
         (kill-buffer mine)
         (kill-buffer other)))))
 
-;;; btw-last-buffer -----------------------------------------------------
+;;;; btw-last-buffer -----------------------------------------------------
 
 (ert-deftest btw-last-buffer-seeds-and-switches ()
   (btw-test-with-window
@@ -296,7 +296,7 @@ BUFFERS is a form evaluating to a list of buffers."
             (should (buffer-live-p (window-parameter win 'btw-last-buffer-wp))))
         (kill-buffer a)))))
 
-;;; Window-locality -----------------------------------------------------
+;;;; Window-locality -----------------------------------------------------
 
 (ert-deftest btw-commands-are-window-local ()
   (save-window-excursion
@@ -340,7 +340,7 @@ BUFFERS is a form evaluating to a list of buffers."
         (kill-buffer home)
         (kill-buffer pdf)))))
 
-;;; btw-clear-toggles ---------------------------------------------------
+;;;; btw-clear-toggles ---------------------------------------------------
 
 (ert-deftest btw-clear-toggles-wipes-all-state ()
   (btw-test-with-window
@@ -414,7 +414,25 @@ BUFFERS is a form evaluating to a list of buffers."
         (kill-buffer a)
         (kill-buffer b)))))
 
-;;; btw-pick-buffer -----------------------------------------------------
+;;;; btw-pick-buffer -----------------------------------------------------
+
+(ert-deftest btw-pick-buffer-prefix-sets-pair-without-switching ()
+  (btw-test-with-window
+    (let ((home  (btw-test-buffer "*btw-home*"))
+          (other (btw-test-buffer "*btw-other*"))
+          (win   (selected-window)))
+      (unwind-protect
+          (progn
+            (switch-to-buffer home)
+            (btw-pick-buffer '(4) other)
+            (should (eq (window-buffer win) home))   ; stayed put
+            (should (eq (window-parameter win 'btw-toggled-buffer-wp) home))
+            (should (eq (window-parameter win 'btw-last-buffer-wp) other))
+            ;; pair is live: btw-last-buffer now jumps to the partner
+            (btw-last-buffer)
+            (should (eq (window-buffer win) other)))
+        (kill-buffer home)
+        (kill-buffer other)))))
 
 (ert-deftest btw-pick-buffer-pairs-and-switches ()
   (btw-test-with-window
@@ -424,11 +442,10 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (progn
             (switch-to-buffer home)
-            (btw-pick-buffer other)
+            (btw-pick-buffer nil other)
             (should (eq (window-buffer win) other))
             (should (eq (window-parameter win 'btw-toggled-buffer-wp) home))
             (should (eq (window-parameter win 'btw-last-buffer-wp) other))
-            ;; the seeded pair now behaves like btw-last-buffer
             (btw-last-buffer)
             (should (eq (window-buffer win) home))
             (btw-last-buffer)
@@ -442,7 +459,7 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (progn
             (switch-to-buffer home)
-            (should-error (btw-pick-buffer home) :type 'user-error)
+            (should-error (btw-pick-buffer nil home) :type 'user-error)
             (should-not (window-parameter (selected-window)
                                           'btw-toggled-buffer-wp)))
         (kill-buffer home)))))
@@ -455,7 +472,7 @@ BUFFERS is a form evaluating to a list of buffers."
       (unwind-protect
           (progn
             (switch-to-buffer home)
-            (btw-pick-buffer last)          ; pair home <-> last
+            (btw-pick-buffer nil last)      ; pair home <-> last
             (btw-last-buffer)               ; back to home
             (should (eq (window-buffer win) home))
             ;; interactive call: the prompt should offer `last' as default

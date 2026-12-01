@@ -104,14 +104,18 @@ With PREFIX, reset this window's toggle pair from the current buffer."
         (switch-to-buffer new-last)))))
 
 ;;;###autoload
-(defun btw-pick-buffer (buffer)
-  "Pair the selected window's current buffer with BUFFER, then switch to it.
+(defun btw-pick-buffer (stay buffer)
+  "Pair the selected window's current buffer with BUFFER.
 BUFFER is read from the minibuffer, defaulting to this window's
 remembered last buffer (or `other-buffer').  This seeds the same pair
 that `btw-last-buffer' toggles, so that command then switches between
-the two buffers."
+the two buffers.
+
+With prefix argument STAY, do not switch to BUFFER; just record the
+pair and remain in the current buffer."
   (interactive
-   (list (get-buffer
+   (list current-prefix-arg
+         (get-buffer
           (read-buffer
            "Pair with buffer: "
            (let ((last (btw--get 'btw-last-buffer-wp)))
@@ -129,9 +133,12 @@ the two buffers."
     (let ((home (current-buffer)))
       (btw--set 'btw-toggled-buffer-wp home)
       (btw--set 'btw-last-buffer-wp buffer)
-      (switch-to-buffer buffer)
-      (message "Paired %s with %s"
-               (buffer-name home) (buffer-name buffer))))))
+      (if stay
+          (message "Paired %s with %s (staying put)"
+                   (buffer-name home) (buffer-name buffer))
+        (switch-to-buffer buffer)
+        (message "Paired %s with %s"
+                 (buffer-name home) (buffer-name buffer)))))))
 
 (defun btw--clear-window (window)
   "Clear all `btw' toggle state from WINDOW."
