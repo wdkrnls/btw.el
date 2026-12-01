@@ -14,7 +14,7 @@
 ;; each window keeps its own pair and Emacs discards the state automatically
 ;; when a window is deleted.
 ;;
-;;   C-x M-w p   toggle between this window's sticky buffer and its PDF
+;;   C-x M-w d   toggle between this window's sticky buffer and its PDF document
 ;;               (prefix arg re-pins the sticky buffer)
 ;;   C-x M-w o   toggle between this window's buffer and its `other-buffer'
 ;;               (prefix arg re-seeds the toggle pair)
@@ -104,10 +104,62 @@ With PREFIX, reset this window's toggle pair from the current buffer."
         (switch-to-buffer new-last)))))
 
 ;;;###autoload
+(defun btw-pick-buffer (buffer)
+  "Pair the selected window's current buffer with BUFFER, then switch to it.
+BUFFER is read from the minibuffer, defaulting to this window's
+remembered last buffer (or `other-buffer').  This seeds the same pair
+that `btw-last-buffer' toggles, so that command then switches between
+the two buffers."
+  (interactive
+   (list (get-buffer
+          (read-buffer
+           "Pair with buffer: "
+           (let ((last (btw--get 'btw-last-buffer-wp)))
+             (if (and (buffer-live-p last)
+                      (not (eq last (current-buffer))))
+                 (buffer-name last)
+               (buffer-name (or (other-buffer) (current-buffer)))))
+           t))))
+  (cond
+   ((null buffer)
+    (user-error "No such buffer"))
+   ((eq buffer (current-buffer))
+    (user-error "Cannot pair the current buffer with itself"))
+   (t
+    (let ((home (current-buffer)))
+      (btw--set 'btw-toggled-buffer-wp home)
+      (btw--set 'btw-last-buffer-wp buffer)
+      (switch-to-buffer buffer)
+      (message "Paired %s with %s"
+               (buffer-name home) (buffer-name buffer))))))
+
+(defun btw--clear-window (window)
+  "Clear all `btw' toggle state from WINDOW."
+  (dolist (param '(btw-sticky-buffer-wp btw-toggled-buffer-wp
+                   btw-last-buffer-wp btw-pdf-buffer-wp))
+    (set-window-parameter window param nil)))
+
+;;;###autoload
+(defun btw-clear-toggles (&optional all)
+  "Clear `btw' toggle state for the selected window.
+With prefix argument ALL (\\[universal-argument]), clear the state of
+every window in the selected frame instead."
+  (interactive "P")
+  (if all
+      (progn
+        (dolist (win (window-list nil 'no-minibuffer))
+          (btw--clear-window win))
+        (message "Cleared btw toggles for all windows."))
+    (btw--clear-window (selected-window))
+    (message "Cleared btw toggles for this window.")))
+
+;;;###autoload
 (defvar btw-command-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "p") #'btw-last-pdf-buffer)
+    (define-key map (kbd "d") #'btw-last-pdf-buffer)
     (define-key map (kbd "o") #'btw-last-buffer)
+    (define-key map (kbd "p") #'btw-pick-buffer)
+    (define-key map (kbd "c") #'btw-clear-toggles)
     map)
   "Keymap for `btw' commands.")
 

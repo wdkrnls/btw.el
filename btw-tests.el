@@ -51,6 +51,15 @@ Sweeps stray buffers and clears btw window parameters first."
     (with-current-buffer buf (fundamental-mode))
     buf))
 
+(defmacro btw-test--with-read-buffer (fn &rest body)
+  "Evaluate BODY with `read-buffer' replaced by FN.
+FN is a form evaluating to a function called with `read-buffer' args."
+  (declare (indent 1) (debug (form body)))
+  `(let ((btw-test--orig (symbol-function 'read-buffer)))
+     (unwind-protect
+         (progn (fset 'read-buffer ,fn) ,@body)
+       (fset 'read-buffer btw-test--orig))))
+
 ;; No pdf-tools stub: `btw.el' only tests `derived-mode-p', which reads
 ;; `major-mode'.  Set the symbol directly instead of invoking the real
 ;; `pdf-view-mode' (which wants a file-visiting buffer).
@@ -330,6 +339,134 @@ BUFFERS is a form evaluating to a list of buffers."
               (should (eq (window-parameter win 'btw-last-buffer-wp) last))))
         (kill-buffer home)
         (kill-buffer pdf)))))
+
+;;; btw-clear-toggles ---------------------------------------------------
+
+(ert-deftest btw-clear-toggles-wipes-all-state ()
+  (btw-test-with-window
+    (let ((home (btw-test-buffer "*btw-home*"))
+          (pdf  (btw-test-pdf-buffer))
+          (win  (selected-window)))
+      (unwind-protect
+          (btw-test--with-pdf-finder pdf
+            (switch-to-buffer home)
+            (btw-last-buffer)              ; seed toggled/last pair
+            (btw-last-pdf-buffer)          ; seed sticky/pdf pair
+            (btw-clear-toggles)
+            (dolist (p '(btw-sticky-buffer-wp btw-toggled-buffer-wp
+                         btw-last-buffer-wp btw-pdf-buffer-wp))
+              (should-not (window-parameter win p))))
+        (kill-buffer home)
+        (kill-buffer pdf)))))
+
+(ert-deftest btw-clear-toggles-only-affects-selected-window ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let* ((w1 (selected-window))
+           (a  (btw-test-buffer "*btw-a*"))
+           (b  (btw-test-buffer "*btw-b*"))
+           (w2 (split-window w1)))
+      (unwind-protect
+          (progn
+            (with-selected-window w1 (switch-to-buffer a) (btw-last-buffer))
+            (with-selected-window w2 (switch-to-buffer b) (btw-last-buffer))
+            (with-selected-window w1 (btw-clear-toggles))
+            (should-not (window-parameter w1 'btw-toggled-buffer-wp))
+            (should (eq (window-parameter w2 'btw-toggled-buffer-wp) b)))
+        (kill-buffer a)
+        (kill-buffer b)))))
+
+(ert-deftest btw-clear-toggles-wipes-selected-window ()
+  (btw-test-with-window
+    (let ((home (btw-test-buffer "*btw-home*"))
+          (pdf  (btw-test-pdf-buffer))
+          (win  (selected-window)))
+      (unwind-protect
+          (btw-test--with-pdf-finder pdf
+            (switch-to-buffer home)
+            (btw-last-buffer)              ; seed toggled/last pair
+            (btw-last-pdf-buffer)          ; seed sticky/pdf pair
+            (btw-clear-toggles)
+            (dolist (p '(btw-sticky-buffer-wp btw-toggled-buffer-wp
+                         btw-last-buffer-wp btw-pdf-buffer-wp))
+              (should-not (window-parameter win p))))
+        (kill-buffer home)
+        (kill-buffer pdf)))))
+
+(ert-deftest btw-clear-toggles-prefix-clears-all-windows ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let* ((w1 (selected-window))
+           (a  (btw-test-buffer "*btw-a*"))
+           (b  (btw-test-buffer "*btw-b*"))
+           (w2 (split-window w1)))
+      (unwind-protect
+          (progn
+            (with-selected-window w1 (switch-to-buffer a) (btw-last-buffer))
+            (with-selected-window w2 (switch-to-buffer b) (btw-last-buffer))
+            (btw-clear-toggles '(4))
+            (dolist (win (list w1 w2))
+              (dolist (p '(btw-sticky-buffer-wp btw-toggled-buffer-wp
+                           btw-last-buffer-wp btw-pdf-buffer-wp))
+                (should-not (window-parameter win p)))))
+        (kill-buffer a)
+        (kill-buffer b)))))
+
+;;; btw-pick-buffer -----------------------------------------------------
+
+(ert-deftest btw-pick-buffer-pairs-and-switches ()
+  (btw-test-with-window
+    (let ((home  (btw-test-buffer "*btw-home*"))
+          (other (btw-test-buffer "*btw-other*"))
+          (win   (selected-window)))
+      (unwind-protect
+          (progn
+            (switch-to-buffer home)
+            (btw-pick-buffer other)
+            (should (eq (window-buffer win) other))
+            (should (eq (window-parameter win 'btw-toggled-buffer-wp) home))
+            (should (eq (window-parameter win 'btw-last-buffer-wp) other))
+            ;; the seeded pair now behaves like btw-last-buffer
+            (btw-last-buffer)
+            (should (eq (window-buffer win) home))
+            (btw-last-buffer)
+            (should (eq (window-buffer win) other)))
+        (kill-buffer home)
+        (kill-buffer other)))))
+
+(ert-deftest btw-pick-buffer-rejects-current-buffer ()
+  (btw-test-with-window
+    (let ((home (btw-test-buffer "*btw-home*")))
+      (unwind-protect
+          (progn
+            (switch-to-buffer home)
+            (should-error (btw-pick-buffer home) :type 'user-error)
+            (should-not (window-parameter (selected-window)
+                                          'btw-toggled-buffer-wp)))
+        (kill-buffer home)))))
+
+(ert-deftest btw-pick-buffer-default-is-remembered-last ()
+  (btw-test-with-window
+    (let ((home (btw-test-buffer "*btw-home*"))
+          (last (btw-test-buffer "*btw-last*"))
+          (win  (selected-window)))
+      (unwind-protect
+          (progn
+            (switch-to-buffer home)
+            (btw-pick-buffer last)          ; pair home <-> last
+            (btw-last-buffer)               ; back to home
+            (should (eq (window-buffer win) home))
+            ;; interactive call: the prompt should offer `last' as default
+            (btw-test--with-read-buffer
+             (lambda (_prompt &optional default &rest _)
+               (should (equal default (buffer-name last)))
+               (buffer-name last))
+             (call-interactively #'btw-pick-buffer))
+            (should (eq (window-buffer win) last)))
+        (kill-buffer home)
+        (kill-buffer last)))))
 
 (provide 'btw-tests)
 ;;; btw-tests.el ends here
