@@ -160,17 +160,11 @@ every window in the selected frame instead."
     (btw--clear-window (selected-window))
     (message "Cleared btw toggles for this window.")))
 
-;;;###autoload
-(defvar btw-command-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "d") #'btw-last-pdf-buffer)
-    (define-key map (kbd "o") #'btw-last-buffer)
-    (define-key map (kbd "p") #'btw-pick-buffer)
-    (define-key map (kbd "c") #'btw-clear-toggles)
-    map)
-  "Keymap for `btw' commands.")
-
-;;;###autoload
+(define-prefix-command 'btw-command-map nil "Btw")
+(define-key btw-command-map (kbd "p") #'btw-last-pdf-buffer)
+(define-key btw-command-map (kbd "o") #'btw-last-buffer)
+(define-key btw-command-map (kbd "b") #'btw-pick-buffer)
+(define-key btw-command-map (kbd "c") #'btw-clear-toggles)
 (define-key global-map (kbd "C-x M-w") 'btw-command-map)
 
 (provide 'btw)
