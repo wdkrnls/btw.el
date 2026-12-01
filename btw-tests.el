@@ -23,11 +23,29 @@
 
 ;;; Helpers -------------------------------------------------------------
 
+(defun btw-test--kill-strays ()
+  "Kill leftover *btw* buffers, clearing the modified flag first.
+Without the flag clear, `kill-buffer' can decline to kill a modified
+buffer, leaving a zombie that the PDF finder will happily return."
+  (dolist (buf (buffer-list))
+    (when (string-prefix-p "*btw" (buffer-name buf))
+      (with-current-buffer buf (set-buffer-modified-p nil))
+      (ignore-errors (kill-buffer buf)))))
+
+(defun btw-test--reset-window ()
+  "Clear btw window parameters on the selected window."
+  (dolist (p '(btw-sticky-buffer-wp btw-toggled-buffer-wp
+               btw-other-buffer-wp btw-pdf-buffer-wp))
+    (set-window-parameter (selected-window) p nil)))
+
 (defmacro btw-test-with-window (&rest body)
-  "Run BODY in a single, selected window, restoring the layout afterwards."
+  "Run BODY in a single, selected window, restoring the layout afterwards.
+Sweeps stray buffers and clears btw window parameters first."
   (declare (indent 0) (debug body))
   `(save-window-excursion
+     (btw-test--kill-strays)
      (delete-other-windows)
+     (btw-test--reset-window)
      ,@body))
 
 (defun btw-test-buffer (name)
@@ -73,17 +91,24 @@ BUFFERS is a form evaluating to a list of buffers."
 
 ;;; btw-most-recent-pdf ------------------------------------------------
 
+(defmacro btw-test--with-pdf-finder (buffer &rest body)
+  "Evaluate BODY with `btw-pdf-buffer-function' returning BUFFER."
+  (declare (indent 1) (debug (form body)))
+  `(let ((btw-pdf-buffer-function (lambda () ,buffer)))
+     ,@body))
+
 (ert-deftest btw-pdf-stores-sticky-and-switches ()
   (btw-test-with-window
     (let ((home (btw-test-buffer "*btw-home*"))
           (pdf  (btw-test-pdf-buffer))
           (win  (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
             (btw-most-recent-pdf)
             (should (eq (window-buffer win) pdf))
-            (should (eq (window-parameter win 'btw-sticky-buffer-wp) home)))
+            (should (eq (window-parameter win 'btw-sticky-buffer-wp) home))
+            (should (eq (window-parameter win 'btw-pdf-buffer-wp) pdf)))
         (kill-buffer home)
         (kill-buffer pdf)))))
 
@@ -93,7 +118,7 @@ BUFFERS is a form evaluating to a list of buffers."
           (pdf  (btw-test-pdf-buffer))
           (win  (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
             (btw-most-recent-pdf)
             (should (eq (window-buffer win) pdf))
@@ -143,11 +168,9 @@ BUFFERS is a form evaluating to a list of buffers."
     (let ((home (btw-test-buffer "*btw-home*"))
           (win  (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder nil
             (switch-to-buffer home)
-            ;; Pretend no PDF buffers exist anywhere.
-            (btw-test--with-buffer-list (list home)
-              (btw-most-recent-pdf))
+            (btw-most-recent-pdf)
             (should (eq (window-buffer win) home))
             (should-not (window-parameter win 'btw-sticky-buffer-wp)))
         (kill-buffer home)))))
@@ -228,6 +251,60 @@ BUFFERS is a form evaluating to a list of buffers."
               (should (eq (window-parameter win 'btw-other-buffer-wp) other))))
         (kill-buffer home)
         (kill-buffer pdf)))))
+
+(ert-deftest btw-find-pdf-prefers-visible ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let* ((hidden (btw-test-pdf-buffer))
+           (shown  (btw-test-pdf-buffer))
+           (w2 (split-window (selected-window))))
+      (unwind-protect
+          (progn
+            (set-window-buffer w2 shown)
+            (btw-test--with-buffer-list (list hidden shown)
+              (should (eq (btw--find-pdf-buffer) shown))))
+        (kill-buffer hidden)
+        (kill-buffer shown)))))
+
+(ert-deftest btw-find-pdf-falls-back-to-first ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((a (btw-test-pdf-buffer))
+          (b (btw-test-pdf-buffer)))
+      (unwind-protect
+          (btw-test--with-buffer-list (list a b)
+            (should (eq (btw--find-pdf-buffer) a)))
+        (kill-buffer a)
+        (kill-buffer b)))))
+
+(defun btw-test-doc-buffer ()
+  "Return a fresh buffer whose `major-mode' is `doc-view-mode'."
+  (let ((buf (generate-new-buffer "*btw-doc*")))
+    (with-current-buffer buf
+      (setq major-mode 'doc-view-mode mode-name "DocView"))
+    buf))
+
+(ert-deftest btw-find-pdf-matches-doc-view ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((doc (btw-test-doc-buffer)))
+      (unwind-protect
+          (btw-test--with-buffer-list (list doc)
+            (should (eq (btw--find-pdf-buffer) doc)))
+        (kill-buffer doc)))))
+
+(ert-deftest btw-find-pdf-none ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((a (btw-test-buffer "*btw-a*")))
+      (unwind-protect
+          (btw-test--with-buffer-list (list a)
+            (should-not (btw--find-pdf-buffer)))
+        (kill-buffer a)))))
 
 (provide 'btw-tests)
 ;;; btw-tests.el ends here

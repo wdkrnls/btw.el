@@ -49,6 +49,12 @@ PDF in `buffer-list'."
                       (derived-mode-p 'doc-view-mode))
               (throw 'match buf)))))))
 
+(defvar btw-pdf-buffer-function #'btw--find-pdf-buffer
+  "Function returning a PDF buffer for `btw-most-recent-pdf' to toggle to.
+Called with no arguments; should return a live buffer or nil.  The
+default is the global search; tests bind this to remove that search
+from the picture.")
+
 (defun btw-most-recent-pdf (&optional prefix)
   "Toggle the selected window between its sticky buffer and its remembered PDF.
 With PREFIX, force the current buffer to become the window's new sticky buffer."
@@ -65,7 +71,7 @@ With PREFIX, force the current buffer to become the window's new sticky buffer."
       (let ((target (if (and (buffer-live-p pdf)
                              (not (eq pdf (current-buffer))))
                         pdf
-                      (btw--find-pdf-buffer))))
+                      (funcall btw-pdf-buffer-function))))
         (if target
             (progn
               (when (or prefix
