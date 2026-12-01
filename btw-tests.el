@@ -6,22 +6,17 @@
 
 ;;; Commentary:
 
-;; ERT tests for buffer-toggle-window (btw.el).  Deliberately avoids
-;; cl-lib: the only mocking needed is a temporary redefinition of
-;; `buffer-list', done here with plain `fset' + `unwind-protect'.
+;; ERT tests for buffer-toggle-window (btw.el).  No cl-lib: mocking is
+;; done with plain `fset' + `unwind-protect'.  The four `btw-find-pdf-*'
+;; tests exercise the real global search; every other toggle test binds
+;; `btw-pdf-buffer-function' so it cannot depend on what else is open.
 
 ;;; Code:
 
 (require 'ert)
 (require 'btw)
 
-;;; Stubs ---------------------------------------------------------------
-
-(unless (fboundp 'pdf-view-mode)
-  (define-derived-mode pdf-view-mode special-mode "PDF"
-    "Test stub for `pdf-view-mode'."))
-
-;;; Helpers -------------------------------------------------------------
+;;; Helpers: isolation --------------------------------------------------
 
 (defun btw-test--kill-strays ()
   "Kill leftover *btw* buffers, clearing the modified flag first.
@@ -48,6 +43,8 @@ Sweeps stray buffers and clears btw window parameters first."
      (btw-test--reset-window)
      ,@body))
 
+;;; Helpers: buffers ----------------------------------------------------
+
 (defun btw-test-buffer (name)
   "Return a fresh `fundamental-mode' buffer named NAME."
   (let ((buf (generate-new-buffer name)))
@@ -65,6 +62,16 @@ Sweeps stray buffers and clears btw window parameters first."
             mode-name "PDF"))
     buf))
 
+(defun btw-test-doc-buffer ()
+  "Return a fresh buffer whose `major-mode' is `doc-view-mode'."
+  (let ((buf (generate-new-buffer "*btw-doc*")))
+    (with-current-buffer buf
+      (setq major-mode 'doc-view-mode
+            mode-name "DocView"))
+    buf))
+
+;;; Helpers: mocking ----------------------------------------------------
+
 (defmacro btw-test--with-buffer-list (buffers &rest body)
   "Evaluate BODY with `buffer-list' temporarily returning BUFFERS.
 BUFFERS is a form evaluating to a list of buffers."
@@ -76,7 +83,13 @@ BUFFERS is a form evaluating to a list of buffers."
            ,@body)
        (fset 'buffer-list btw-test--orig))))
 
-;;; Helpers: window-local state -----------------------------------------
+(defmacro btw-test--with-pdf-finder (buffer &rest body)
+  "Evaluate BODY with `btw-pdf-buffer-function' returning BUFFER."
+  (declare (indent 1) (debug (form body)))
+  `(let ((btw-pdf-buffer-function (lambda () ,buffer)))
+     ,@body))
+
+;;; btw--get / btw--set -------------------------------------------------
 
 (ert-deftest btw-get-set-are-window-local ()
   (save-window-excursion
@@ -89,13 +102,56 @@ BUFFERS is a form evaluating to a list of buffers."
       (should (equal (window-parameter w2 'btw-test-wp) 2))
       (with-selected-window w1 (should (equal (btw--get 'btw-test-wp) 1))))))
 
-;;; btw-most-recent-pdf ------------------------------------------------
+;;; btw--find-pdf-buffer (real search) ---------------------------------
 
-(defmacro btw-test--with-pdf-finder (buffer &rest body)
-  "Evaluate BODY with `btw-pdf-buffer-function' returning BUFFER."
-  (declare (indent 1) (debug (form body)))
-  `(let ((btw-pdf-buffer-function (lambda () ,buffer)))
-     ,@body))
+(ert-deftest btw-find-pdf-prefers-visible ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let* ((hidden (btw-test-pdf-buffer))
+           (shown  (btw-test-pdf-buffer))
+           (w2 (split-window (selected-window))))
+      (unwind-protect
+          (progn
+            (set-window-buffer w2 shown)
+            (btw-test--with-buffer-list (list hidden shown)
+              (should (eq (btw--find-pdf-buffer) shown))))
+        (kill-buffer hidden)
+        (kill-buffer shown)))))
+
+(ert-deftest btw-find-pdf-falls-back-to-first ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((a (btw-test-pdf-buffer))
+          (b (btw-test-pdf-buffer)))
+      (unwind-protect
+          (btw-test--with-buffer-list (list a b)
+            (should (eq (btw--find-pdf-buffer) a)))
+        (kill-buffer a)
+        (kill-buffer b)))))
+
+(ert-deftest btw-find-pdf-matches-doc-view ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((doc (btw-test-doc-buffer)))
+      (unwind-protect
+          (btw-test--with-buffer-list (list doc)
+            (should (eq (btw--find-pdf-buffer) doc)))
+        (kill-buffer doc)))))
+
+(ert-deftest btw-find-pdf-none ()
+  (save-window-excursion
+    (delete-other-windows)
+    (btw-test--kill-strays)
+    (let ((a (btw-test-buffer "*btw-a*")))
+      (unwind-protect
+          (btw-test--with-buffer-list (list a)
+            (should-not (btw--find-pdf-buffer)))
+        (kill-buffer a)))))
+
+;;; btw-most-recent-pdf (seam-bound) ------------------------------------
 
 (ert-deftest btw-pdf-stores-sticky-and-switches ()
   (btw-test-with-window
@@ -136,7 +192,7 @@ BUFFERS is a form evaluating to a list of buffers."
           (pdf   (btw-test-pdf-buffer))
           (win   (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder pdf
             (switch-to-buffer home1)
             (btw-most-recent-pdf)          ; sticky := home1
             (switch-to-buffer home2)       ; manual detour
@@ -154,7 +210,7 @@ BUFFERS is a form evaluating to a list of buffers."
           (pdf  (btw-test-pdf-buffer))
           (win  (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
             (btw-most-recent-pdf)          ; sticky := home, now in PDF
             (kill-buffer home)
@@ -175,7 +231,29 @@ BUFFERS is a form evaluating to a list of buffers."
             (should-not (window-parameter win 'btw-sticky-buffer-wp)))
         (kill-buffer home)))))
 
-;;; btw-other-buffer ---------------------------------------------------
+(ert-deftest btw-pdf-window-remembers-its-own-pdf ()
+  (btw-test-with-window
+    (let ((home  (btw-test-buffer "*btw-home*"))
+          (mine  (btw-test-pdf-buffer))
+          (other (btw-test-pdf-buffer))
+          (win   (selected-window)))
+      (unwind-protect
+          (progn
+            (switch-to-buffer home)
+            (btw-test--with-pdf-finder mine
+              (btw-most-recent-pdf))        ; cache := mine
+            (should (eq (window-parameter win 'btw-pdf-buffer-wp) mine))
+            (btw-most-recent-pdf)           ; back to home
+            (should (eq (window-buffer win) home))
+            ;; `other' is now the finder's answer, but the cache must win
+            (btw-test--with-pdf-finder other
+              (btw-most-recent-pdf))
+            (should (eq (window-buffer win) mine)))
+        (kill-buffer home)
+        (kill-buffer mine)
+        (kill-buffer other)))))
+
+;;; btw-other-buffer ----------------------------------------------------
 
 (ert-deftest btw-other-seeds-and-switches ()
   (btw-test-with-window
@@ -209,7 +287,7 @@ BUFFERS is a form evaluating to a list of buffers."
             (should (buffer-live-p (window-parameter win 'btw-other-buffer-wp))))
         (kill-buffer a)))))
 
-;;; Window-locality of the commands -------------------------------------
+;;; Window-locality -----------------------------------------------------
 
 (ert-deftest btw-commands-are-window-local ()
   (save-window-excursion
@@ -239,7 +317,7 @@ BUFFERS is a form evaluating to a list of buffers."
           (pdf  (btw-test-pdf-buffer))
           (win  (selected-window)))
       (unwind-protect
-          (progn
+          (btw-test--with-pdf-finder pdf
             (switch-to-buffer home)
             (btw-other-buffer)
             (let ((toggled (window-parameter win 'btw-toggled-buffer-wp))
@@ -247,64 +325,11 @@ BUFFERS is a form evaluating to a list of buffers."
               (switch-to-buffer home)
               (btw-most-recent-pdf)
               (should (eq (window-parameter win 'btw-sticky-buffer-wp) home))
+              (should (eq (window-parameter win 'btw-pdf-buffer-wp) pdf))
               (should (eq (window-parameter win 'btw-toggled-buffer-wp) toggled))
               (should (eq (window-parameter win 'btw-other-buffer-wp) other))))
         (kill-buffer home)
         (kill-buffer pdf)))))
-
-(ert-deftest btw-find-pdf-prefers-visible ()
-  (save-window-excursion
-    (delete-other-windows)
-    (btw-test--kill-strays)
-    (let* ((hidden (btw-test-pdf-buffer))
-           (shown  (btw-test-pdf-buffer))
-           (w2 (split-window (selected-window))))
-      (unwind-protect
-          (progn
-            (set-window-buffer w2 shown)
-            (btw-test--with-buffer-list (list hidden shown)
-              (should (eq (btw--find-pdf-buffer) shown))))
-        (kill-buffer hidden)
-        (kill-buffer shown)))))
-
-(ert-deftest btw-find-pdf-falls-back-to-first ()
-  (save-window-excursion
-    (delete-other-windows)
-    (btw-test--kill-strays)
-    (let ((a (btw-test-pdf-buffer))
-          (b (btw-test-pdf-buffer)))
-      (unwind-protect
-          (btw-test--with-buffer-list (list a b)
-            (should (eq (btw--find-pdf-buffer) a)))
-        (kill-buffer a)
-        (kill-buffer b)))))
-
-(defun btw-test-doc-buffer ()
-  "Return a fresh buffer whose `major-mode' is `doc-view-mode'."
-  (let ((buf (generate-new-buffer "*btw-doc*")))
-    (with-current-buffer buf
-      (setq major-mode 'doc-view-mode mode-name "DocView"))
-    buf))
-
-(ert-deftest btw-find-pdf-matches-doc-view ()
-  (save-window-excursion
-    (delete-other-windows)
-    (btw-test--kill-strays)
-    (let ((doc (btw-test-doc-buffer)))
-      (unwind-protect
-          (btw-test--with-buffer-list (list doc)
-            (should (eq (btw--find-pdf-buffer) doc)))
-        (kill-buffer doc)))))
-
-(ert-deftest btw-find-pdf-none ()
-  (save-window-excursion
-    (delete-other-windows)
-    (btw-test--kill-strays)
-    (let ((a (btw-test-buffer "*btw-a*")))
-      (unwind-protect
-          (btw-test--with-buffer-list (list a)
-            (should-not (btw--find-pdf-buffer)))
-        (kill-buffer a)))))
 
 (provide 'btw-tests)
 ;;; btw-tests.el ends here

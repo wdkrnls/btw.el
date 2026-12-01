@@ -8,15 +8,15 @@
 
 ;;; Commentary:
 
-;; Stands for Buffer Toggle Window. Window-local toggles between two buffers.
-;; Unlike global buffer toggle commands, all state lives in window parameters
-;; (`btw-sticky-buffer-wp', `btw-toggled-buffer-wp', `btw-other-buffer-wp'), so
+;; Window-local toggles between two buffers.  Unlike global buffer toggle
+;; commands, all state lives in window parameters (`btw-sticky-buffer-wp',
+;; `btw-toggled-buffer-wp', `btw-other-buffer-wp', `btw-pdf-buffer-wp'), so
 ;; each window keeps its own pair and Emacs discards the state automatically
 ;; when a window is deleted.
 ;;
-;;   C-x M-t p   toggle between this window's sticky buffer and the most
-;;               recent PDF (prefix arg re-pins the sticky buffer)
-;;   C-x M-t o   toggle between this window's buffer and its `other-buffer'
+;;   C-x M-w p   toggle between this window's sticky buffer and its PDF
+;;               (prefix arg re-pins the sticky buffer)
+;;   C-x M-w o   toggle between this window's buffer and its `other-buffer'
 ;;               (prefix arg re-seeds the toggle pair)
 
 ;;; Code:
@@ -29,8 +29,6 @@
   "Set window PARAM of the selected window to VALUE."
   (set-window-parameter (selected-window) param value))
 
-;;;###autoload
-;;;###autoload
 (defun btw--find-pdf-buffer ()
   "Return a PDF buffer to toggle to, or nil.
 Prefers a PDF already visible in some window; falls back to the first
@@ -55,9 +53,11 @@ Called with no arguments; should return a live buffer or nil.  The
 default is the global search; tests bind this to remove that search
 from the picture.")
 
+;;;###autoload
 (defun btw-most-recent-pdf (&optional prefix)
-  "Toggle the selected window between its sticky buffer and its remembered PDF.
-With PREFIX, force the current buffer to become the window's new sticky buffer."
+  "Toggle the selected window between its sticky buffer and its PDF.
+The window remembers which PDF it was last toggled to; with PREFIX, force
+the current buffer to become the window's new sticky buffer."
   (interactive "P")
   (let ((sticky (btw--get 'btw-sticky-buffer-wp))
         (pdf    (btw--get 'btw-pdf-buffer-wp)))
