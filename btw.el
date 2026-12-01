@@ -15,7 +15,7 @@
 ;; be an ordinary buffer or a PDF; `btw-last-buffer' toggles either the same
 ;; way.
 ;;
-;;   C-x M-w l   toggle between this window's buffer and its partner
+;;   C-x M-w o   toggle between this window's buffer and its partner
 ;;   C-x M-w p   pair with the most recent PDF buffer, then switch
 ;;   C-x M-w b   pair with a buffer you choose, then switch
 ;;   C-x M-w c   clear this window's toggle state (prefix: all windows)
