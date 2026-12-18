@@ -4,7 +4,7 @@
 ;; Author: Kyle Andrews <kyle.c.andrews@gmail.com>
 ;; Keywords: convenience, files
 ;; Package-Requires: ((emacs "27.1"))
-;; Version: 0.1.0
+;; Version: 0.1.1
 
 ;;; Commentary:
 
@@ -33,10 +33,43 @@
   "Set window PARAM of the selected window to VALUE."
   (set-window-parameter (selected-window) param value))
 
+(defvar btw-pair-history nil
+  "Session history of `btw' pairs, most recent first.
+Each entry is a cons (TOGGLED . PARTNER) of buffers.  Maintained by
+`btw--pair'; consumed by `btw-restore-pair'.")
+
+(defun btw--record-pair (toggled partner)
+  "Record the pair TOGGLED and PARTNER in `btw-pair-history'.
+Dead entries are dropped, and an existing entry for the same two
+buffers in either order is replaced and moved to the front."
+  (let (kept)
+    (dolist (entry btw-pair-history)
+      (let ((a (car entry)) (b (cdr entry)))
+        (when (and (buffer-live-p a)
+                   (buffer-live-p b)
+                   (not (eq a b))
+                   (not (or (and (eq a toggled) (eq b partner))
+                            (and (eq a partner) (eq b toggled)))))
+          (push entry kept))))
+    (setq btw-pair-history (cons (cons toggled partner) kept))))
+
+(defun btw--window-pair ()
+  "Return the selected window's live pair as (TOGGLED . PARTNER), or nil."
+  (let ((a (btw--get 'btw-toggled-buffer-wp))
+        (b (btw--get 'btw-last-buffer-wp)))
+    (and (buffer-live-p a) (buffer-live-p b) (cons a b))))
+
+(defun btw--same-pair-p (x y)
+  "Return non-nil if pairs X and Y hold the same two buffers in any order."
+  (and x y
+       (or (and (eq (car x) (car y)) (eq (cdr x) (cdr y)))
+           (and (eq (car x) (cdr y)) (eq (cdr x) (car y))))))
+
 (defun btw--pair (buffer)
   "Record a toggle pair of the current buffer and BUFFER for this window."
   (btw--set 'btw-toggled-buffer-wp (current-buffer))
-  (btw--set 'btw-last-buffer-wp buffer))
+  (btw--set 'btw-last-buffer-wp buffer)
+  (btw--record-pair (current-buffer) buffer))
 
 (defun btw--find-pdf-buffer ()
   "Return a PDF buffer to pair with, or nil.
@@ -193,6 +226,41 @@ left untouched."
       (user-error "No previously visited buffer to toggle to in this window"))
     (switch-to-buffer target)))
 
+(defun btw--read-recorded-pair ()
+  "Prompt for a previously recorded pair and return it as a cons, or nil.
+Only pairs whose buffers are both live, and which are not already the
+selected window's current pair, are offered."
+  (let ((active (btw--window-pair))
+        candidates)
+    (dolist (entry btw-pair-history)
+      (let ((a (car entry)) (b (cdr entry)))
+        (when (and (buffer-live-p a)
+                   (buffer-live-p b)
+                   (not (eq a b))
+                   (not (btw--same-pair-p entry active)))
+          (push (cons (format "%s <-> %s" (buffer-name a) (buffer-name b))
+                      entry)
+                candidates))))
+    (when candidates
+      (cdr (assoc (completing-read "Restore pair: " candidates nil t)
+                  candidates)))))
+
+;;;###autoload
+(defun btw-restore-pair (pair)
+  "Install a previously recorded PAIR for the selected window.
+PAIR is a cons (TOGGLED . PARTNER) chosen from the history built up
+during this session.  The current buffer is left visible and is not
+paired; afterwards `btw-last-buffer' toggles from here into the
+restored pair."
+  (interactive (list (or (btw--read-recorded-pair)
+                         (user-error "No recorded pairs with live buffers"))))
+  (let ((a (car pair)) (b (cdr pair)))
+    (unless (and (buffer-live-p a) (buffer-live-p b))
+      (user-error "Both buffers of that pair must be live"))
+    (btw--set 'btw-toggled-buffer-wp a)
+    (btw--set 'btw-last-buffer-wp b)
+    (message "Restored pair %s <-> %s" (buffer-name a) (buffer-name b))))
+
 ;;;###autoload
 (define-prefix-command 'btw-command-map nil "Btw")
 (define-key btw-command-map (kbd "o") #'btw-last-buffer)
@@ -200,6 +268,8 @@ left untouched."
 (define-key btw-command-map (kbd "b") #'btw-pick-buffer)
 (define-key btw-command-map (kbd "c") #'btw-clear-toggles)
 (define-key btw-command-map (kbd "v") #'btw-last-visited-buffer)
+(define-key btw-command-map (kbd "r") #'btw-restore-pair)
+(define-key btw-command-map (kbd "h") #'btw-restore-pair)
 
 ;;;###autoload
 (define-key global-map (kbd "C-x M-w") 'btw-command-map)
