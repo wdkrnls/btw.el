@@ -4,12 +4,9 @@
 
 Unlike global toggle commands, all state lives in window parameters, so two windows can each toggle between different buffers at the same time, and Emacs discards a window's state automatically when the window is deleted.
 
-There are two independent pairs per window:
+Reading PDF documents is such a common task, so there is a convenience command which pairs the current buffer with the last visited PDF buffer.
 
-- a **sticky buffer ⇄ PDF buffer** pair, and
-- a **current buffer ⇄ last buffer** pair.
-
-Reading PDF documents is such a common task, that it is given it's own command.
+Finally, there is another command which looks at the previously visited buffers within the current window and switches to the last one which is not currently paired if the current buffer is paired. If the current buffer is not paired, then it switches to the last visited buffer within the current window regardless of whether it was paired or not. This acts a sort of temporary escape hatch for exploring adjacent buffers of interest without having to open yet another window.
 
 ## Installation
 
@@ -35,31 +32,28 @@ The library autoloads its commands and `btw-command-map`, and installs
 
 | Key | Command | Prefix argument |
 | --- | --- | --- |
-| `C-x M-w p` | `btw-last-pdf-buffer` | re-pin the sticky buffer to the current buffer |
-| `C-x M-w o` | `btw-last-buffer` | re-seed the toggle pair from the current buffer |
-| `C-x M-w b` | `btw-pick-buffer` | don't switch — just record the pair |
-| `C-x M-w c` | `btw-clear-toggles` | clear **every** window in the frame |
+| `C-x M-w p` | `btw-last-pdf-buffer` | pair the current buffer with the last PDF |
+| `C-x M-w o` | `btw-last-buffer` | switch to the other buffer from the last visited one in the pairing |
+| `C-x M-w b` | `btw-pick-buffer` | don't switch buffers - just record a new pair |
+| `C-x M-w c` | `btw-clear-toggles` | clear the toggle pairings for current window or every window in the frame |
+| `C-x M-w v` | `btw-last-visited-buffer` | switch to the last visited unpaired buffer in this window |
+| `C-x M-w h` | `btw-restore-buffer-pair` | change the pairing for the current window from a menu |
 
 ### `btw-last-pdf-buffer`
 
-Toggles the selected window between its sticky buffer and its PDF buffer.
-From a non-PDF buffer it switches to a PDF; from a PDF it switches back to the
-sticky buffer.  The sticky buffer is set on first use (or when the previous
-sticky buffer was killed, or with a prefix argument).
+This pairs the current buffer with the last visited PDF buffer anywhere in the current instance of Emacs.
 
-The window *remembers which PDF it was toggled to*, so it returns to the same
-PDF even if other PDF buffers exist or appear first in `buffer-list`.  When the
-window has no remembered PDF — or that PDF is now the current buffer — the
-global search runs (see [`btw-pdf-buffer-function`](#customization)).
+Toggles the selected window between a pairing which includes atleast one PDF buffer.  From a non-PDF buffer it switches to a PDF; from a PDF it switches back to the other buffer.
 
-If the sticky buffer was killed, the command falls back to `other-buffer` and
-clears the stale sticky slot.
+When the window has no remembered PDF — or that PDF is now the current buffer — the global search runs (see [`btw-pdf-buffer-function`](#customization)).
+
+If one of the buffers in the pairing was killed, the command falls back to `other-buffer` and clears the stale sticky slot.
 
 ### `btw-last-buffer`
 
 Toggles the selected window between the current buffer and its `other-buffer`.
 The pair is seeded on first use (or with a prefix argument), and thereafter the
-command just flips between the two, regardless of what you do in between.
+command just flips between the two, regardless of what you do in between and what buffer is currently visible until you change the toggle or clear it for the window or for all toggles for all windows in the current frame.
 
 ### `btw-pick-buffer`
 
