@@ -161,15 +161,59 @@ selected frame instead."
     (btw--clear-window (selected-window))
     (message "Cleared btw toggles for this window.")))
 
+(defun btw--paired-buffers ()
+  "Return the live buffers of the selected window's current btw pair."
+  (delq nil
+        (mapcar (lambda (param)
+                  (let ((buf (btw--get param)))
+                    (and (buffer-live-p buf) buf)))
+                '(btw-toggled-buffer-wp btw-last-buffer-wp))))
+
+;;;###autoload
+(defun btw-last-visited-buffer ()
+  "Toggle between this buffer and a recently visited one in this window.
+If the current buffer belongs to this window's `btw' pair, switch to the
+most recently visited buffer that is not in the pair.  Otherwise switch
+to the most recently visited buffer, paired or not.  The pair itself is
+left untouched."
+  (interactive)
+  (let* ((cur    (current-buffer))
+         (paired (btw--paired-buffers))
+         (in-pair (memq cur paired))
+         (target
+          (catch 'found
+            (dolist (entry (window-prev-buffers))
+              (let ((buf (car entry)))
+                (when (and (buffer-live-p buf)
+                           (not (eq buf cur))
+                           (not (and in-pair (memq buf paired))))
+                  (throw 'found buf))))
+            nil)))
+    (unless target
+      (user-error "No previously visited buffer to toggle to in this window"))
+    (switch-to-buffer target)))
+
 ;;;###autoload
 (define-prefix-command 'btw-command-map nil "Btw")
 (define-key btw-command-map (kbd "o") #'btw-last-buffer)
 (define-key btw-command-map (kbd "p") #'btw-last-pdf-buffer)
 (define-key btw-command-map (kbd "b") #'btw-pick-buffer)
 (define-key btw-command-map (kbd "c") #'btw-clear-toggles)
+(define-key btw-command-map (kbd "v") #'btw-last-visited-buffer)
 
 ;;;###autoload
 (define-key global-map (kbd "C-x M-w") 'btw-command-map)
+
+(defvar btw-repeat-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "o") #'btw-last-buffer)
+    (define-key map (kbd "v") #'btw-last-visited-buffer)
+    map)
+  "Keymap for repeating `btw' commands with `repeat-mode'.")
+
+(dolist (cmd '(btw-last-buffer btw-last-pdf-buffer
+               btw-pick-buffer btw-last-visited-buffer))
+  (put cmd 'repeat-map 'btw-repeat-map))
 
 (provide 'btw)
 ;;; btw.el ends here
