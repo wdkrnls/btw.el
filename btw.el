@@ -428,12 +428,55 @@ otherwise resolves the minibuffer contents against NAMES."
           (setq best win area a))))
     best))
 
+(defun btw--window-children (window)
+  "Return the child windows of WINDOW, skipping any minibuffer window."
+  (let (children
+        (child (window-child window)))
+    (while child
+      (unless (window-minibuffer-p child)
+        (push child children))
+      (setq child (window-next-sibling child)))
+    (nreverse children)))
+
+(defun btw--side-by-side-p (children)
+  "Return non-nil if CHILDREN are laid out side by side rather than stacked.
+Siblings in a combination share an edge: those whose left edges match are
+stacked, those whose left edges differ sit beside one another."
+  (and (cdr children)
+       (/= (car (window-edges (car children)))
+           (car (window-edges (cadr children))))))
+
+(defun btw--layout-art (window)
+  "Return a one-line ASCII sketch of the way WINDOW is split.
+Side-by-side children are joined with \"|\", stacked children with
+\"-\".  A window that is not split contributes nothing."
+  (let ((children (btw--window-children window)))
+    (if (null children)
+        ""
+      (mapconcat #'btw--layout-art children
+                 (if (btw--side-by-side-p children) "|" "-")))))
+
+(defun btw--layout-descriptor ()
+  "Return a short descriptor of the selected frame's window layout.
+The descriptor is the number of windows followed by the sketch from
+`btw--layout-art': \"2|\", \"2-\", \"3||\", \"3=\", \"3|-\" and
+\"3-|\" for the layouts that fit, and the count followed by \"#\"
+(e.g. \"4#\") when the sketch is longer than two characters."
+  (let* ((root (btw--main-window))
+         (count (length (btw--tree-windows root)))
+         (art (btw--layout-art root)))
+    (when (equal art "--")
+      (setq art "="))
+    (format "%d%s" count (if (> (length art) 2) "#" art))))
+
 (defun btw--auto-config-name ()
-  "Return a generated name: the time plus the largest window's buffer."
+  "Return a generated name: the time, the layout, and the largest buffer.
+The layout substring comes from `btw--layout-descriptor'."
   (let* ((win (btw--largest-window))
          (buf (and win (buffer-name (window-buffer win)))))
-    (format "%s %s"
+    (format "%s %s %s"
             (format-time-string "%H:%M:%S")
+            (btw--layout-descriptor)
             (truncate-string-to-width (or buf "frame") 24 nil nil t))))
 
 (defun btw--uniquify-config-name (name)

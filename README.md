@@ -6,7 +6,7 @@ Unlike global toggle commands, all state lives in window parameters, so two wind
 
 Reading PDF documents is such a common task, so there is a convenience command which pairs the current buffer with the last visited PDF buffer.
 
-Finally, there is another command which looks at the previously visited buffers within the current window and switches to the last one which is not currently paired if the current buffer is paired. If the current buffer is not paired, then it switches to the last visited buffer within the current window regardless of whether it was paired or not. This acts a sort of temporary escape hatch for exploring adjacent buffers of interest without having to open yet another window.
+Finally, there are two other more commands provided by this package. One looks at the previously visited buffers within the current window and switches to the last one which is not currently paired if the current buffer is paired. If the current buffer is not paired, then it switches to the last visited buffer within the current window regardless of whether it was paired or not. This acts a sort of temporary escape hatch for exploring adjacent buffers of interest without having to open yet another window. The other temporarily saves the current window configuration so that it can be quickly restored if it is replaced. These saves are opt-in, and last until the end of the session. Once made, a completing-read menu lets you select from all of them, but the last save is always a short keypress away.
 
 ## Installation
 
