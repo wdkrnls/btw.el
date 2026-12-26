@@ -4,7 +4,7 @@
 ;; Author: Kyle Andrews <kyle.c.andrews@gmail.com>
 ;; Keywords: convenience, files
 ;; Package-Requires: ((emacs "27.1"))
-;; Version: 0.1.1
+;; Version: 0.2.0
 
 ;;; Commentary:
 
@@ -24,6 +24,8 @@
 ;; just record the pair".
 
 ;;; Code:
+
+(require 'subr-x)
 
 (defun btw--get (param)
   "Return window PARAM of the selected window."
@@ -284,6 +286,347 @@ restored pair."
 (dolist (cmd '(btw-last-buffer btw-last-pdf-buffer
                btw-pick-buffer btw-last-visited-buffer))
   (put cmd 'repeat-map 'btw-repeat-map))
+
+(defvar btw-saved-configs nil
+  "Alist of saved window configurations, most recent first.
+Each entry is (NAME . RECORD); see `btw--config-snapshot' for the
+shape of RECORD.  Deliberately not persistent: saved layouts and the
+window pairings saved with them last only for this Emacs session.")
+
+(defvar btw-config-history nil
+  "Saved configurations in order of most recent use, most recent first.
+A configuration counts as used when it is switched to, or when the
+frame's current layout is saved under its name.")
+
+(defvar btw-config-current nil
+  "Name of the saved configuration describing the current layout, or nil.")
+
+(defvar btw--previewing nil
+  "Non-nil while a preview is being applied from the minibuffer.")
+
+(defun btw--main-window (&optional frame)
+  "Return the window area of FRAME, excluding the minibuffer.
+Window states are captured from and restored into this window, which
+spans the whole frame, so restoring a state replaces the full layout
+rather than nesting inside one of the user's windows.  The root window
+already is that area while the minibuffer is inactive; only when the
+minibuffer is active is the root split into the user area and the
+minibuffer, and only then may we descend into the non-minibuffer child."
+  (let ((frame (or frame (selected-frame))))
+    (or (and (fboundp 'window-main-window)
+             (ignore-errors (window-main-window frame)))
+        (let* ((root (frame-root-window frame))
+               (child (window-child root))
+               found has-minibuffer)
+          (while child
+            (if (window-minibuffer-p child)
+                (setq has-minibuffer t)
+              (setq found child))
+            (setq child (window-next-sibling child)))
+          (if has-minibuffer (or found root) root)))))
+
+(defun btw--tree-windows (window)
+  "Return WINDOW and its descendants in tree order, skipping minibuffers.
+The leaves come out in the order `window-state-put' installs windows,
+so a saved state can be paired with per-window data by position."
+  (let ((child (window-child window)))
+    (cond
+     ((window-minibuffer-p window) nil)
+     (child
+      (let (acc)
+        (while child
+          (setq acc (nconc acc (btw--tree-windows child)))
+          (setq child (window-next-sibling child)))
+        acc))
+     (t (list window)))))
+
+(defun btw--config-snapshot ()
+  "Return a record for the selected frame: (STATE . PAIRS).
+STATE is a writable window state for the frame's main window.  PAIRS
+has one element per leaf window, in tree order, each either nil or a
+cons (TOGGLED-NAME . LAST-NAME) naming the buffers of that window's
+`btw' pair.  Names rather than buffers are stored so that a buffer
+killed later merely costs its window the pairing."
+  (let ((root (btw--main-window)))
+    (cons (window-state-get root t)
+          (mapcar (lambda (win)
+                    (let ((a (window-parameter win 'btw-toggled-buffer-wp))
+                          (b (window-parameter win 'btw-last-buffer-wp)))
+                      (when (or (buffer-live-p a) (buffer-live-p b))
+                        (cons (and (buffer-live-p a) (buffer-name a))
+                              (and (buffer-live-p b) (buffer-name b))))))
+                  (btw--tree-windows root)))))
+
+(defun btw--set-window-pair (window pair)
+  "Set WINDOW's `btw' parameters from PAIR, a (TOGGLED-NAME . LAST-NAME) cons.
+A name whose buffer is dead becomes nil, leaving WINDOW unpaired until
+the user pairs it again."
+  (set-window-parameter window 'btw-toggled-buffer-wp
+                        (and pair (car pair) (get-buffer (car pair))))
+  (set-window-parameter window 'btw-last-buffer-wp
+                        (and pair (cdr pair) (get-buffer (cdr pair)))))
+
+(defun btw--apply-config-record (record)
+  "Install RECORD (see `btw--config-snapshot') into the selected frame.
+RECORD is a cons (STATE . PAIRS).  A fresh copy of STATE is put each
+time: `window-state-put' destructively modifies the state it is given,
+so a stored record must never be handed to it twice."
+  (let* ((pairs (cdr record))
+         (wanted (length pairs))
+         (state (copy-tree (car record))))
+    (let ((window-min-height window-safe-min-height)
+          (window-min-width window-safe-min-width))
+      ;; `ignore' relaxes the minimum size checks, which a preview needs
+      ;; because the minibuffer shortens the area the state goes into.
+      (condition-case err
+          (window-state-put state (btw--main-window) 'ignore)
+        (error (message "btw: restore failed: %S" err))))
+    (let ((windows (btw--tree-windows (btw--main-window)))
+          (rest pairs))
+      (while (and windows rest)
+        (btw--set-window-pair (pop windows) (pop rest)))
+      ;; Windows the state did not bring back inherit parameters from the
+      ;; window they replaced; clear them rather than leave stale pairs.
+      (dolist (win windows)
+        (btw--set-window-pair win nil))
+      (let ((got (- wanted (length rest))))
+        (unless (= got wanted)
+          (message "btw: restored %d of %d windows" got wanted))))))
+
+(defun btw--preview-config (record)
+  "Show RECORD in the selected frame, keeping an active minibuffer selected."
+  (when (and record (not btw--previewing))
+    (let ((btw--previewing t)
+          (mini (active-minibuffer-window)))
+      (btw--apply-config-record record)
+      (when (and mini (window-live-p mini)
+                 (not (eq (selected-window) mini)))
+        (ignore-errors (select-window mini))))))
+
+(defun btw--current-candidate (names)
+  "Return the configuration NAME currently completing, or nil.
+Asks the completion UI when it exposes the choice (vertico), and
+otherwise resolves the minibuffer contents against NAMES."
+  (cond
+   ((and (bound-and-true-p vertico-mode) (fboundp 'vertico--candidate))
+    (let ((cand (ignore-errors (vertico--candidate))))
+      (and (member cand names) cand)))
+   (t
+    (let* ((input (ignore-errors (string-trim (minibuffer-contents))))
+           (matches (and input (not (string-empty-p input))
+                         (all-completions input names))))
+      (cond
+       ((member input names) input)
+       ((eql (length matches) 1) (car matches)))))))
+
+(defun btw--largest-window ()
+  "Return the largest window of the selected frame."
+  (let (best area)
+    (dolist (win (btw--tree-windows (btw--main-window)))
+      (let ((a (* (window-total-width win) (window-total-height win))))
+        (when (or (null best) (> a area))
+          (setq best win area a))))
+    best))
+
+(defun btw--auto-config-name ()
+  "Return a generated name: the time plus the largest window's buffer."
+  (let* ((win (btw--largest-window))
+         (buf (and win (buffer-name (window-buffer win)))))
+    (format "%s %s"
+            (format-time-string "%H:%M:%S")
+            (truncate-string-to-width (or buf "frame") 24 nil nil t))))
+
+(defun btw--uniquify-config-name (name)
+  "Return NAME made unique among the saved configurations."
+  (let ((candidate name) (n 1))
+    (while (assoc candidate btw-saved-configs)
+      (setq n (1+ n)
+            candidate (format "%s (%d)" name n)))
+    candidate))
+
+(defun btw--note-config-use (name)
+  "Record NAME as the most recently used configuration."
+  (when name
+    (setq btw-config-current name
+          btw-config-history (cons name (delete name btw-config-history)))))
+
+;;;###autoload
+(defun btw-save-config (&optional name)
+  "Save the selected frame's window configuration under NAME.
+With a prefix argument, prompt for NAME instead of generating one from
+the current time and the buffer of the largest window.  Saving under an
+existing NAME replaces that configuration."
+  (interactive "P")
+  (when (active-minibuffer-window)
+    (user-error "Finish the minibuffer before saving a configuration"))
+  (let* ((name (cond ((stringp name) (string-trim name))
+                     (name (string-trim
+                            (read-string "Save window configuration as: "
+                                         (btw--auto-config-name))))))
+         (name (if (and name (not (string-empty-p name)))
+                   name
+                 (btw--uniquify-config-name (btw--auto-config-name))))
+         (record (btw--config-snapshot))
+         (cell (assoc name btw-saved-configs)))
+    (if cell
+        (setcdr cell record)
+      (push (cons name record) btw-saved-configs))
+    (btw--note-config-use name)
+    (message "Saved window configuration %S" name)
+    name))
+
+(defun btw--read-config-name ()
+  "Read a saved configuration name, live-previewing candidates.
+Return the chosen name, or nil if the user quit.  The layout current on
+entry is restored whenever the choice is not a saved configuration."
+  (let ((names (mapcar #'car btw-saved-configs)))
+    (unless names (user-error "No saved window configurations"))
+    (let* ((orig (btw--config-snapshot))
+           (minibuf nil)
+           (hook (lambda ()
+                   (let* ((cand (btw--current-candidate names))
+                          (entry (and cand (assoc cand btw-saved-configs))))
+                     (btw--preview-config
+                      (if entry (cdr entry) orig))))))
+      (let ((minibuffer-setup-hook
+             (cons (lambda ()
+                     (setq minibuf (current-buffer))
+                     (add-hook 'post-command-hook hook 'append t))
+                   minibuffer-setup-hook)))
+        (let ((chosen (condition-case nil
+                          (completing-read "Window configuration: " names nil t)
+                        (quit nil))))
+          (when (buffer-live-p minibuf)
+            (with-current-buffer minibuf
+              (remove-hook 'post-command-hook hook t)))
+          (let ((entry (and chosen (assoc chosen btw-saved-configs))))
+            (btw--preview-config (if entry (cdr entry) orig))
+            (and entry chosen)))))))
+
+;;;###autoload
+(defun btw-switch-config ()
+  "Switch to a saved window configuration chosen from the minibuffer.
+Candidates are previewed live as you move through them; exiting without
+a valid choice restores the layout you started from."
+  (interactive)
+  (let ((name (btw--read-config-name)))
+    (when name
+      (btw--note-config-use name)
+      (message "Switched to window configuration %S" name))))
+
+(defun btw--last-config-name ()
+  "Return the most recently used configuration other than the current one."
+  (catch 'found
+    (dolist (name btw-config-history)
+      (when (and (not (equal name btw-config-current))
+                 (assoc name btw-saved-configs))
+        (throw 'found name)))
+    nil))
+
+;;;###autoload
+(defun btw-switch-to-last-config ()
+  "Switch to the most recently used saved configuration other than this one.
+Repeating the command alternates between the two most recent
+configurations.  A shortcut for picking the same entry from
+`btw-switch-config'."
+  (interactive)
+  (let* ((name (btw--last-config-name))
+         (entry (and name (assoc name btw-saved-configs))))
+    (unless entry
+      (user-error "No earlier saved configuration to switch back to"))
+    (btw--apply-config-record (cdr entry))
+    (btw--note-config-use name)
+    (message "Switched to window configuration %S" name)))
+
+(defun btw--read-saved-name (prompt)
+  "Read the name of a saved configuration with PROMPT."
+  (let ((names (mapcar #'car btw-saved-configs)))
+    (unless names (user-error "No saved window configurations"))
+    (completing-read prompt names nil t)))
+
+;;;###autoload
+(defun btw-rename-config (old new)
+  "Rename the saved window configuration OLD to NEW."
+  (interactive
+   (let ((old (btw--read-saved-name "Rename configuration: ")))
+     (list old (read-string (format "Rename %S to: " old) old))))
+  (let ((entry (assoc old btw-saved-configs)))
+    (unless entry (user-error "No saved configuration named %S" old))
+    (unless (equal old new)
+      (when (assoc new btw-saved-configs)
+        (user-error "A configuration named %S already exists" new))
+      (setcar entry new)
+      (setq btw-config-history
+            (mapcar (lambda (n) (if (equal n old) new n)) btw-config-history))
+      (when (equal btw-config-current old) (setq btw-config-current new))
+      (message "Renamed %S to %S" old new))))
+
+;;;###autoload
+(defun btw-delete-config (name)
+  "Delete the saved window configuration NAME."
+  (interactive (list (btw--read-saved-name "Delete configuration: ")))
+  (let ((entry (assoc name btw-saved-configs)))
+    (unless entry (user-error "No saved configuration named %S" name))
+    (setq btw-saved-configs (delq entry btw-saved-configs))
+    (setq btw-config-history (delete name btw-config-history))
+    (when (equal btw-config-current name) (setq btw-config-current nil))
+    (message "Deleted window configuration %S" name)))
+
+;;;###autoload
+(defun btw-delete-all-configs (&optional all)
+  "Delete every saved window configuration.
+With prefix argument ALL, delete without asking for confirmation."
+  (interactive "P")
+  (unless btw-saved-configs
+    (user-error "No saved window configurations"))
+  (when (or all
+            (yes-or-no-p (format "Delete all %d saved window configuration(s)? "
+                                 (length btw-saved-configs))))
+    (let ((n (length btw-saved-configs)))
+      (setq btw-saved-configs nil
+            btw-config-history nil
+            btw-config-current nil)
+      (message "Deleted %d window configuration(s)" n))))
+
+(defun btw--count-key (key object)
+  "Count entries whose car is KEY at any depth in OBJECT."
+  (let ((n 0))
+    (while (consp object)
+      (when (eq (car object) key)
+        (setq n (1+ n)))
+      (setq n (+ n (btw--count-key key (car object))))
+      (setq object (cdr object)))
+    n))
+
+(defun btw-describe-config (name)
+  "Show the saved window configuration NAME in a buffer."
+  (interactive (list (btw--read-saved-name "Describe configuration: ")))
+  (let* ((record (cdr (assoc name btw-saved-configs)))
+         (state (car record))
+         (pairs (cdr record)))
+    (with-current-buffer (get-buffer-create "*btw-config*")
+      (erase-buffer)
+      (insert (format "Name: %s\n" name))
+      (insert (format "Pairings recorded: %d\n" (length pairs)))
+      (insert (format "Buffer entries in state: %d\n"
+                      (btw--count-key 'buffer state)))
+      (insert (format "Leaf windows live now: %d\n\n"
+                      (length (btw--tree-windows (btw--main-window)))))
+      (insert "Pairings: ")
+      (prin1 pairs (current-buffer))
+      (insert "\n\n")
+      (pp state (current-buffer))
+      (goto-char (point-min))
+      (pop-to-buffer (current-buffer)))))
+
+(define-key btw-command-map (kbd "C-s") #'btw-save-config)
+(define-key btw-command-map (kbd "S")   #'btw-save-config)
+(define-key btw-command-map (kbd "C")   #'btw-switch-config)
+(define-key btw-command-map (kbd "T")   #'btw-switch-to-last-config)
+(define-key btw-command-map (kbd "C-o") #'btw-switch-to-last-config)
+(define-key btw-command-map (kbd "R")   #'btw-rename-config)
+(define-key btw-command-map (kbd "D")   #'btw-delete-config)
+(define-key btw-command-map (kbd "M-d") #'btw-delete-all-configs)
 
 (provide 'btw)
 ;;; btw.el ends here
