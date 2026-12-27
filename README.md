@@ -1,17 +1,9 @@
 # btw — window-local buffer toggles and saved window configurations
 
-`btw` does two related things:
+The `btw` package streamlines two closely related groups of window management tasks:
 
-1. It toggles a single window back and forth between two buffers.  Each
-   window remembers its pair in window parameters, so Emacs discards the
-   state when the window is deleted and two windows can toggle between
-   different buffers simultaneously.
-2. It saves snapshots of the current frame's window configuration — the
-   whole tree of windows, their buffers, and each window's `btw` pairing —
-   so you can switch among them with a completing-read menu and a live
-   preview, or bounce between the two most recent with one key press.
-   Saved configurations are ephemeral: they live for the session and are
-   never written to disk.
+1. It toggles a single window back and forth reliably between two buffers. If there is a third buffer visited, the original buffers can easily reentered with a single keystroke. Each window remembers its pair in window parameters, so Emacs discards the state when the window is deleted and two windows can toggle between different buffers simultaneously.
+2. It saves a snapshot of the current frame's window configuration. The snapshot holds the whole tree of windows, the buffers in them, and each window's `btw` pairing, so you can switch among saved configurations from a completing-read menu with live previews, or bounce between the two most recent with one key press. They live for the session only and are never written to disk.
 
 The two features compose: each window's buffer pairing travels with the
 layout it belongs to and is restored when the layout comes back, so you can
@@ -77,20 +69,14 @@ Pairs the selected window's current buffer with a buffer you choose in the
 minibuffer, then switches to it.  The default offered is this window's
 remembered partner, falling back to `other-buffer`.
 
-It seeds the *same* pair that `btw-last-buffer` uses, so afterwards
-`btw-last-buffer` toggles between the two.  With a prefix argument it
-records the pair without switching — handy for re-pointing the partner
-without disturbing the current view.
+It seeds the same pair that `btw-last-buffer` uses, so afterwards `btw-last-buffer` toggles between the two. With a prefix argument it records the pair without switching, which is useful for re-pointing the partner without disturbing the current view.
 
 Pairing a buffer with itself signals a `user-error` and leaves the pair
 alone.
 
 ### `btw-clear-toggles`
 
-Forgets the selected window's pairing — the two `btw` window parameters are
-cleared, so the next toggle re-seeds from scratch.  With a prefix argument
-it clears every window in the selected frame (the frame, not all frames).
-This does **not** touch saved window configurations.
+Forgets the selected window's pairing by clearing the two `btw` window parameters, so the next toggle re-seeds from scratch. With a prefix argument it clears every window in the selected frame. Saved window configurations are not affected.
 
 ### `btw-last-visited-buffer`
 
@@ -131,9 +117,7 @@ the name.
 Saving under an existing name replaces that configuration.  The command
 refuses to run while a minibuffer is active.
 
-The generated name is `HH:MM:SS <layout> <buffer>`, where `<layout>` is a
-short sketch of the window tree — the number of windows followed by the
-split pattern, or `N#` when the sketch would be longer than two characters:
+The generated name is `HH:MM:SS <layout> <buffer>`. The `<layout>` field is the number of windows followed by a sketch of the split pattern, or `N#` when the sketch would be longer than two characters. For example:
 
 | Layout | Descriptor |
 | --- | --- |
@@ -165,11 +149,7 @@ offers.
 
 ### `btw-rename-config`, `btw-delete-config`, `btw-delete-all-configs`
 
-Manage the saved configurations.  Rename refuses to overwrite an existing
-name.  `btw-delete-all-configs` prompts before deleting every configuration
-and accepts a prefix argument to skip the prompt.  Deleting the configuration
-that describes the current layout does not change that layout — it merely
-stops being saved.
+Manage the saved configurations. Rename refuses to overwrite an existing name. `btw-delete-all-configs` prompts before deleting every configuration and accepts a prefix argument to skip the prompt. Deleting the configuration that describes the current layout leaves the layout where it is. It just stops being saved.
 
 ### `btw-describe-config`
 
@@ -186,8 +166,7 @@ A function of no arguments returning a PDF buffer to pair with, or `nil`.
 Defaults to `btw--find-pdf-buffer`, which prefers a PDF already visible in
 some window and otherwise falls back to the first PDF in `buffer-list`.
 
-`btw-last-pdf-buffer` calls it on every invocation.  Rebind it if you want a
-different policy — for example, to restrict the search to the current frame:
+`btw-last-pdf-buffer` calls it on every invocation. Rebind it if you want a different policy, for example to restrict the search to the current frame:
 
 ```elisp
 (setq btw-pdf-buffer-function
@@ -240,8 +219,7 @@ tree order and given back the pair recorded at the same position; windows the
 state did not bring back have their parameters cleared (rather than inheriting
 stale ones from the window they replaced).
 
-Saved configurations are **ephemeral** — they live in ordinary `defvar`
-bindings and are discarded when Emacs exits.  Nothing is written to disk.
+Saved configurations are ephemeral: they live in ordinary `defvar` bindings and are discarded when Emacs exits.
 
 ## Tests
 
