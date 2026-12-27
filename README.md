@@ -243,37 +243,6 @@ stale ones from the window they replaced).
 Saved configurations are **ephemeral** — they live in ordinary `defvar`
 bindings and are discarded when Emacs exits.  Nothing is written to disk.
 
-## Caveats
-
-- `C-x M-w` sits in a namespace Emacs reserves for core commands, and is a
-  near-miss for `M-w` (`kill-ring-save`).  `C-c b` or a custom prefix is the
-  more conventional choice; rebind freely.
-- Saved configurations are session-only.  If you want cross-session
-  persistence you will need your own save/load code around `btw-saved-configs`
-  (the records are `prin1`-able Lisp, but they reference buffers by name, so
-  they only make sense while the buffers they describe can be brought back).
-- The global PDF search is, by design, "first PDF in `buffer-list`" when no
-  visible PDF exists.  A stray pdf-mode buffer anywhere is a candidate.
-  Prefer `btw-pdf-buffer-function` if you want stricter scoping.
-- `btw-last-pdf-buffer` does not remember which PDF it paired with: every
-  invocation calls `btw-pdf-buffer-function` afresh.  If you want per-window
-  PDF memory, bind a custom `btw-pdf-buffer-function` that consults a window
-  parameter.
-- Window parameters survive `set-window-buffer`, so a window repurposed for
-  something unrelated keeps its old pairing until you call
-  `btw-clear-toggles`.  A *saved* configuration carries its own pairings,
-  however: restoring it replaces the parameters as part of the restore.
-- Pairings recorded in a saved configuration drop silently when the buffers
-  they name have been killed, but the windows themselves stay.  You will
-  need to establish a new pair for those windows.
-- Live previews during `completing-read` briefly install a temporary layout
-  and restore the original on quit or invalid input.  If you interrupt a
-  preview with `C-g` before it can restore, the frame may be left in the
-  previewed state; re-run `btw-switch-config` or
-  `btw-switch-to-last-config` to get back to a known configuration.
-- If you byte-compile, mind `load-prefer-newer`: a stale `btw.elc` will
-  shadow an edited `btw.el`, which is a confusing way to spend an afternoon.
-
 ## Tests
 
 `btw-tests.el` requires only `ert`.  Run:
