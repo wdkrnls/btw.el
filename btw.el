@@ -8,20 +8,68 @@
 
 ;;; Commentary:
 
-;; Window-local toggles between two buffers.  Each window remembers a single
-;; pair -- the buffer it was on and the buffer it toggled to -- in the window
-;; parameters `btw-toggled-buffer-wp' and `btw-last-buffer-wp', so Emacs
-;; discards the state automatically when a window is deleted.  The partner may
-;; be an ordinary buffer or a PDF; `btw-last-buffer' toggles either the same
-;; way.
+;; This file is NOT part of GNU Emacs.
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
 ;;
-;;   C-x M-w o   toggle between this window's buffer and its partner
-;;   C-x M-w p   pair with the most recent PDF buffer, then switch
-;;   C-x M-w b   pair with a buffer you choose, then switch
-;;   C-x M-w c   clear this window's toggle state (prefix: all windows)
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
 ;;
-;; The two pairing commands accept a prefix argument meaning "don't switch,
-;; just record the pair".
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;; `btw' does two related things.
+;;
+;; 1. It toggles a single window back and forth between two buffers.  Each
+;;    window remembers its pair in window parameters (`btw-toggled-buffer-wp'
+;;    and `btw-last-buffer-wp'), so Emacs discards the state automatically when
+;;    the window is deleted and two windows can toggle between different
+;;    buffers simultaneously.  The partner may be an ordinary buffer or a PDF;
+;;    `btw-last-buffer' toggles either the same way.
+;;
+;; 2. It saves snapshots of the current frame's window configuration -- the
+;;    window tree, the buffers in it, and each window's btw pairing -- so you
+;;    can switch among them from a completing-read menu with live previews, or
+;;    bounce between the two most recent configurations with one key press.
+;;    Saved configurations live in `btw-saved-configs' for the current Emacs
+;;    session only; nothing is written to disk.
+;;
+;; The two features compose: a window's pair travels with the layout it
+;; belongs to and is restored when the layout comes back.
+;;
+;; Buffer toggles:
+;;
+;;   C-x M-w o    toggle this window between its current buffer and partner
+;;   C-x M-w p    pair with a PDF buffer, then switch (prefix: stay put)
+;;   C-x M-w b    pair with a buffer you choose, then switch (prefix: stay put)
+;;   C-x M-w v    visit a recently used buffer without touching the pair
+;;   C-x M-w r    install a pair from this session's recorded pairs
+;;                (`C-x M-w h' is a synonym)
+;;   C-x M-w c    clear this window's pairing (prefix: every window)
+;;
+;; A prefix argument on `btw-last-buffer' reseeds the pair from
+;; `other-buffer' instead of toggling.
+;;
+;; Saved window configurations:
+;;
+;;   C-x M-w C-s  save the current layout (prefix: prompt for a name)
+;;       M-w S    synonym for the above
+;;   C-x M-w C    choose a saved configuration with live previews
+;;   C-x M-w T    switch to the most recent other configuration
+;;       M-w C-o  synonym for the above
+;;   C-x M-w R    rename a saved configuration
+;;   C-x M-w D    delete a saved configuration
+;;   C-x M-w M-d  delete every saved configuration (prefix: no prompt)
+;;
+;; `btw-describe-config' dumps a saved record into `*btw-config*' for
+;; debugging; it has no key binding.
+;;
+;; See the README.md file in the source repository for a fuller account.
 
 ;;; Code:
 
