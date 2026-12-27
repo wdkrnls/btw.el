@@ -32,12 +32,12 @@
 ;;    buffers simultaneously.  The partner may be an ordinary buffer or a PDF;
 ;;    `btw-last-buffer' toggles either the same way.
 ;;
-;; 2. It saves snapshots of the current frame's window configuration -- the
-;;    window tree, the buffers in it, and each window's btw pairing -- so you
-;;    can switch among them from a completing-read menu with live previews, or
-;;    bounce between the two most recent configurations with one key press.
-;;    Saved configurations live in `btw-saved-configs' for the current Emacs
-;;    session only; nothing is written to disk.
+;; 2. It saves snapshots of the current frame's window configuration: the window
+;;    tree, the buffers in it, and each window's btw pairing. So, you can switch
+;;    among them from a completing-read menu with live previews, or bounce
+;;    between the two most recent configurations with one key press.  Saved
+;;    configurations live in `btw-saved-configs' for the current Emacs session
+;;    only; nothing is written to disk.
 ;;
 ;; The two features compose: a window's pair travels with the layout it
 ;; belongs to and is restored when the layout comes back.
@@ -67,7 +67,7 @@
 ;;   C-x M-w M-d  delete every saved configuration (prefix: no prompt)
 ;;
 ;; `btw-describe-config' dumps a saved record into `*btw-config*' for
-;; debugging; it has no key binding.
+;; debugging; it has no assigned key binding by default.
 ;;
 ;; See the README.md file in the source repository for a fuller account.
 
